@@ -42,6 +42,10 @@ jobs:
         env:
           WL_ENGINE_DIR: vendor/obs-studio-node
         run: npx electron dist/engine-smoke.cjs
+      # release.yml never runs Electron, so when it builds, npm's Electron package has no files on disk yet (npm fetches
+      # them on first use). The test installer starts from the same state, so it catches what the release would miss.
+      - name: Remove the Electron the steps above downloaded
+        run: rm -rf node_modules/electron/dist node_modules/electron/path.txt
       - name: Test installer (dev app, installs next to WhosLive Studio; not published)
         run: npm run dist
         # Signed like release.yml (Azure Artifact Signing): without the credentials the signer waits forever.
