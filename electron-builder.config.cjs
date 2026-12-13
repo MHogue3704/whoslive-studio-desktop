@@ -9,6 +9,11 @@ const key = process.env.WL_CHANNEL === "prod" ? "prod" : "dev";
 // OBS's engine (obs-studio-node, fetched by scripts/fetch-osn.mjs) goes next to the app, outside the asar: it is a
 // native module with its own executables. Builds without it are the browser-engine app they always were.
 const withEngine = fs.existsSync("vendor/obs-studio-node/obs64.exe");
+// The engine's libraries that came unsigned (scripts/unsigned-binaries.cjs): signed as ours, or Windows' Smart App
+// Control may block one and the engine doesn't start, or starts without capture or overlays. Its programs (.exe) are
+// signed as ours anyway, except the game-capture helpers below.
+const { unsignedBinaries, signEntries } = require("./scripts/unsigned-binaries.cjs");
+const engineLibraries = withEngine ? signEntries("obs-studio-node", unsignedBinaries("vendor/obs-studio-node").filter((f) => !/\.exe$/i.test(f))) : [];
 const ch = channels[key];
 const owner = "WhosLive0707";
 const repo = "whoslive-studio-desktop";
@@ -29,8 +34,8 @@ module.exports = {
     icon: "assets/icon.png",
     // OBS's game-capture helpers keep OBS's own signature. They inject into games, and antivirus trusts them by OBS's
     // signature and hashes; re-signed as ours they look like a new, unknown injector (Norton flagged it). Everything
-    // else that is an .exe is signed as ours.
-    signExts: ["!inject-helper32.exe", "!inject-helper64.exe", "!get-graphics-offsets32.exe", "!get-graphics-offsets64.exe"],
+    // else that is an .exe is signed as ours, and so is every engine library that came unsigned.
+    signExts: [...engineLibraries, "!inject-helper32.exe", "!inject-helper64.exe", "!get-graphics-offsets32.exe", "!get-graphics-offsets64.exe"],
     // Signed with Azure Artifact Signing; electron-builder reads AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET from the environment.
     azureSignOptions: {
       publisherName: "WhosLive Inc.",
