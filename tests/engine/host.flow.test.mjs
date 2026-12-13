@@ -997,3 +997,63 @@ test("when Windows blocks the browser source, its overlays say they couldn't sta
   // The rest of the setup is untouched.
   assert.ok(h.osnLog().some((e) => e[0] === "add-item" && e[1] === "wl-cam"));
 });
+
+test("the selected layer gets OBS's selection box on its frame, game capture with no picture yet and round layers too, never in the picture", { skip }, async (t) => {
+  // A game capture that hasn't caught a game yet is 0 x 0: OBS draws no box around such an item itself.
+  const h = startHost({ MOCK_NO_PICTURE: "game_capture" });
+  t.after(() => h.child.kill());
+  await h.until(() => h.events.find((e) => e.event === "hello"));
+  await h.call("init", { dir: mock, appData: tmpdir(), version: "test" });
+  const pick = (id, s = scene()) => ({ ...s, layers: s.layers.map((l) => (l.id === id ? { ...l, selected: true } : l)) });
+  const box = () => h.osnLog().filter((e) => e[0] === "transform" && e[1] === "wl-selection-box").at(-1)?.[2];
+  const selected = () => h.osnLog().filter((e) => e[0] === "selected");
+
+  // Click the game capture: OBS's box goes on its frame at once.
+  await h.call("setScene", pick("L-game"));
+  let log = h.osnLog();
+  const made = log.filter((e) => e[0] === "input" && e[1] === "color_source_v3");
+  assert.equal(made.length, 1);
+  assert.equal(made[0][2], "wl-selection-box");
+  assert.equal(made[0][3].color, 0, "see-through");
+  assert.ok(log.some((e) => e[0] === "add-item" && e[1] === "wl-selection-box" && e[2] === "wl-program"));
+  assert.deepEqual(box(), {
+    position: { x: 0, y: 0 },
+    bounds: { x: 1920, y: 1080 },
+    alignment: 5,
+    boundsType: 1,
+    scale: { x: 1, y: 1 },
+    crop: { left: 0, top: 0, right: 0, bottom: 0 },
+    visible: false,
+    cropToBounds: false,
+  });
+  assert.deepEqual(selected(), [["selected", "wl-selection-box", true]], "only the stand-in is selected, never a layer's own item");
+
+  // Click the camera: the same box moves to it; nothing new is made.
+  await h.call("setScene", pick("L-cam", scene(1400)));
+  assert.deepEqual(box().position, { x: 1400, y: 700 });
+  assert.deepEqual(box().bounds, { x: 400, y: 360 });
+  assert.equal(box().visible, false);
+  log = h.osnLog();
+  assert.equal(log.filter((e) => e[0] === "input" && e[1] === "color_source_v3").length, 1);
+  assert.equal(log.filter((e) => e[0] === "add-item" && e[1] === "wl-selection-box").length, 1);
+  assert.deepEqual(selected(), [["selected", "wl-selection-box", true]]);
+
+  // Click off: the box goes away.
+  await h.call("setScene", scene(1400));
+  assert.deepEqual(selected().at(-1), ["selected", "wl-selection-box", false]);
+  assert.equal((await h.call("describe", {})).selection.on, false);
+
+  // A round camera: its box is the layer's frame, not the nested scene's.
+  await h.call("setScene", {
+    canvas: { width: 1920, height: 1080, fps: 60 },
+    sources: [{ id: "cam", kind: "camera", device: "Cam Link 4K:\\\\?\\usb#1", mask: "circle" }],
+    layers: [{ id: "L-cam", source: "cam", x: 100, y: 200, w: 640, h: 360, selected: true }],
+  });
+  assert.deepEqual(box().position, { x: 100, y: 200 });
+  assert.deepEqual(box().bounds, { x: 640, y: 360 });
+  assert.deepEqual(selected().at(-1), ["selected", "wl-selection-box", true]);
+  const d = await h.call("describe", {});
+  assert.deepEqual(d.selection, { on: true, frame: { x: 100, y: 200, w: 640, h: 360 } });
+  // The stand-in is never a layer of the picture.
+  assert.ok(!d.main.some((x) => x.source === "selection-box"));
+});
