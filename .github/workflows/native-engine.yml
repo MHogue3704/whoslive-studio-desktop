@@ -49,6 +49,19 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      # As release.yml checks before it publishes: every engine program and library is signed (Smart App Control).
+      - name: Check the engine's signatures
+        shell: pwsh
+        run: |
+          $engine = @(Get-ChildItem release/win-unpacked/resources/obs-studio-node -Recurse -File -Include *.exe, *.dll, *.node)
+          $bad = @()
+          foreach ($f in $engine) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            "$($s.Status) $($s.SignerCertificate.Subject -replace ',.*') $($f.Name)"
+            if ($s.Status -ne 'Valid') { $bad += $f.Name }
+          }
+          if ($engine.Count -lt 50) { $bad += "only $($engine.Count) engine files found" }
+          if ($bad.Count) { throw "wrong or missing signature: $($bad -join ', ')" }
       - uses: actions/upload-artifact@v4
         with:
           name: WhosLive-Studio-Dev-Setup-native-engine
