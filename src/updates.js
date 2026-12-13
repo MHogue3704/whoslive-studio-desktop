@@ -1,4 +1,5 @@
-const FIRST_CHECK_MS = 2e4;
+/** The first check right after launch: a waiting update shows in the title bar within seconds, not 20 s in. */
+export const FIRST_CHECK_MS = 1500;
 const CHECK_EVERY_MS = 6 * 36e5;
 const CLOSE_WAIT_MS = 15e3;
 const ERROR_BANNER_MS = 8e3;
@@ -44,7 +45,7 @@ export class AppUpdates {
   /** True while the engine has a picture going out. Restart stays disabled until this is false. */
   live = false;
   errorToken = null;
-  /** The first check a little after start, then every few hours. */
+  /** The first check right after start, then every few hours. */
   start() {
     (this.env.setTimer ?? setTimeout)(() => void this.check(false), FIRST_CHECK_MS);
     (this.env.every ?? setInterval)(() => void this.check(false), CHECK_EVERY_MS);

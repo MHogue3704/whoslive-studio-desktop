@@ -934,6 +934,25 @@ test("a start that ended while obs-browser was parked puts it back, and the next
   assert.ok(!h.osnLog().some((e) => e[0] === "cef-child-failed"));
 });
 
+test("when obs64.exe can't start, the start says why, puts obs-browser back, and the engine stays up to try again", { skip }, async (t) => {
+  const eng = laterEngine();
+  const h = startHost({ MOCK_HOST_FAIL: "253" });
+  t.after(() => h.child.kill());
+  let exited = null;
+  h.child.on("exit", (code) => (exited = code));
+  await h.until(() => h.events.find((e) => e.event === "hello"));
+  const args = { dir: eng.dir, appData: tmpdir(), version: "test" };
+  await assert.rejects(h.call("init", args), /antivirus.*\[obs64 253\]/);
+  assert.ok(existsSync(eng.dll), "obs-browser is back under its own name");
+  assert.ok(!existsSync(eng.dll + ".wait"));
+  assert.ok(!h.osnLog().some((e) => e[0] === "init-browser"), "OBS itself never started");
+  // Before: the next call ended the engine's process with exit code 1 and no reason.
+  await assert.rejects(h.call("init", args), /\[obs64 253\]/);
+  assert.equal(h.osnLog().filter((e) => e[0] === "ipc-host").length, 2, "the second try starts obs64.exe again");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(exited, null, "the engine's process is still up");
+});
+
 test("a slow first load holds OBS: the app hears busy and idle, and a call sent meanwhile is answered after", { skip }, async (t) => {
   const h = await startLater({ MOCK_BROWSER_LOAD_MS: "1500" });
   t.after(() => h.child.kill());

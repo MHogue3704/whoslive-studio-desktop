@@ -12,6 +12,9 @@ let nextItem = 1;
 let videos = 0;
 let worker = null;
 let volCb = null;
+// MOCK_HOST_FAIL=<code>: obs64.exe didn't start or answer, and IPC.host returns why (253: Windows wouldn't run it).
+// Like obs-studio-node, a call with no connection then ends the whole process at once, with exit code 1 and no word.
+let hostCode = 0;
 // Like OBS: it loads obs-browser with its other plugins when obs-plugins/64bit/obs-browser.dll is there as it starts
 // (a stand-in folder with no obs-plugins at all has the browser source from the start), else the engine loads it
 // later (ModuleFactory). Chromium's helper processes need it at that exact path whenever a page starts.
@@ -237,9 +240,17 @@ class ReplayBuffer {
 
 module.exports = {
   __log: log,
-  IPC: { host() {}, disconnect() {} },
+  IPC: {
+    host() {
+      hostCode = Number(process.env.MOCK_HOST_FAIL || 0);
+      log.push(["ipc-host", hostCode]);
+      return hostCode;
+    },
+    disconnect() {},
+  },
   NodeObs: {
     SetWorkingDirectory(dir) {
+      if (hostCode) process.exit(1);
       workDir = dir;
     },
     OBS_API_initAPI: () => {
