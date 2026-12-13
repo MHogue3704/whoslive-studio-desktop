@@ -12,12 +12,11 @@ const withEngine = fs.existsSync("vendor/obs-studio-node/obs64.exe");
 // The engine's libraries that came unsigned (scripts/unsigned-binaries.cjs): signed as ours, or Windows' Smart App
 // Control may block one and the engine doesn't start, or starts without capture or overlays. Its programs (.exe) are
 // signed as ours anyway, except the game-capture helpers below.
-const { unsignedBinaries, signEntries } = require("./scripts/unsigned-binaries.cjs");
+const { unsignedBinaries, signEntries, electronSigningEntries } = require("./scripts/unsigned-binaries.cjs");
 const engineLibraries = withEngine ? signEntries("obs-studio-node", unsignedBinaries("vendor/obs-studio-node").filter((f) => !/\.exe$/i.test(f))) : [];
-// Electron's own libraries next to WhosLive Studio.exe that come unsigned (ffmpeg.dll and the graphics fallbacks), read
-// from the Electron npm installed (the same version electron-builder packs): signed as ours too, for the same reason.
-// electron-builder names the files next to the app by their bare name.
-const electronLibraries = unsignedBinaries("node_modules/electron/dist").filter((f) => !f.includes("/") && /\.dll$/i.test(f));
+// npm's predist step downloads the pinned Electron runtime before electron-builder loads this config. The packager
+// matches the unsigned DLLs that live next to the app by their bare name.
+const electronLibraries = electronSigningEntries("node_modules/electron/dist");
 const ch = channels[key];
 const owner = "WhosLive0707";
 const repo = "whoslive-studio-desktop";

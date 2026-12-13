@@ -60,4 +60,13 @@ function signEntries(prefix, files) {
   return files.flatMap((f) => [`${prefix}/${f}`, `${prefix}\\${f.split("/").join("\\")}`]);
 }
 
-module.exports = { hasSignature, unsignedBinaries, signEntries };
+/** Signing rules for the root DLLs from the same Electron version the app packages. */
+function electronSigningEntries(root, platform = process.platform) {
+  // npm ci installs the package, not the binary. Do not let a Windows build silently sign zero DLLs on a cold runner.
+  if (platform === "win32" && !fs.existsSync(path.join(root, "electron.exe"))) {
+    throw new Error("Electron’s Windows binaries are missing. Run npm run dist to fetch them before signing.");
+  }
+  return unsignedBinaries(root).filter((f) => !f.includes("/") && /\.dll$/i.test(f));
+}
+
+module.exports = { hasSignature, unsignedBinaries, signEntries, electronSigningEntries };
