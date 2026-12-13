@@ -21,6 +21,7 @@ import { circleInner, circleItem } from "./circleLayer.js";
 import { beginEnginePriority } from "./priority.js";
 import { BROWSER_FILES_MS, BROWSER_SOURCE, browserLoadNow, browserPaths, parkBrowser, unparkBrowser, warmFiles } from "./browserEngine.js";
 import { applyWindowsPriority } from "./winPriority.js";
+import { hostError, hostStarted } from "./startError.js";
 import { clipLayer, programItem, programLayer, programMap, programRegion } from "./vertical.js";
 
 /* global require */
@@ -180,7 +181,10 @@ function init({ dir, appData, version, recordings }) {
   const osn = req(path.join(dir, "index.js"));
   let code;
   try {
-    osn.IPC.host(`whoslive-engine-${process.pid}-${Date.now()}`);
+    // obs64.exe first. When it didn't start or answer, stop here with the reason (startError.js): the next call would
+    // end this whole process with no word, and leave obs-browser parked.
+    const hosted = osn.IPC.host(`whoslive-engine-${process.pid}-${Date.now()}`);
+    if (!hostStarted(hosted)) throw new Error(hostError(hosted));
     osn.NodeObs.SetWorkingDirectory(dir);
     code = osn.NodeObs.OBS_API_initAPI({ language: "en-US", appDataPath: appData, version: String(version || "0"), crashServerUrl: "" });
   } finally {
