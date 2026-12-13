@@ -4,6 +4,7 @@
 const channels = require("./channels.json");
 
 const fs = require("fs");
+const path = require("path");
 
 const key = process.env.WL_CHANNEL === "prod" ? "prod" : "dev";
 // OBS's engine (obs-studio-node, fetched by scripts/fetch-osn.mjs) goes next to the app, outside the asar: it is a
@@ -16,8 +17,11 @@ const { unsignedBinaries, signEntries } = require("./scripts/unsigned-binaries.c
 const engineLibraries = withEngine ? signEntries("obs-studio-node", unsignedBinaries("vendor/obs-studio-node").filter((f) => !/\.exe$/i.test(f))) : [];
 // Electron's own libraries next to WhosLive Studio.exe that come unsigned (ffmpeg.dll and the graphics fallbacks), read
 // from the Electron npm installed (the same version electron-builder packs): signed as ours too, for the same reason.
+// npm puts no Electron files on disk until something first asks for them, and a release build never runs Electron, so
+// the config asks: requiring the package downloads them, or fails the build, instead of finding nothing to sign.
 // electron-builder names the files next to the app by their bare name.
-const electronLibraries = unsignedBinaries("node_modules/electron/dist").filter((f) => !f.includes("/") && /\.dll$/i.test(f));
+const electronDist = path.dirname(require(require.resolve("electron", { paths: [process.cwd()] })));
+const electronLibraries = unsignedBinaries(electronDist).filter((f) => !f.includes("/") && /\.dll$/i.test(f));
 const ch = channels[key];
 const owner = "WhosLive0707";
 const repo = "whoslive-studio-desktop";
