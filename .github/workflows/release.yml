@@ -91,15 +91,16 @@ jobs:
             "$($s.Status) $($s.SignerCertificate.Subject) $($f.Name)"
             if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'OBS Project') { $bad += $f.Name }
           }
-          # Every program and library of OBS's engine is signed (ours, or its maker's when it came signed): Windows'
+          # Every program and library the app installs is signed (ours, or its maker's when it came signed): Windows'
           # Smart App Control blocks unsigned files it doesn't know, and the engine then doesn't start, or starts
           # without capture or overlays.
           $engine = @(Get-ChildItem release/win-unpacked/resources/obs-studio-node -Recurse -File -Include *.exe, *.dll, *.node)
-          foreach ($f in $engine) {
+          $all = @(Get-ChildItem release/win-unpacked -Recurse -File -Include *.exe, *.dll, *.node)
+          foreach ($f in $all) {
             $s = Get-AuthenticodeSignature $f.FullName
             if ($s.Status -ne 'Valid') { "$($s.Status) $($f.FullName)"; $bad += $f.Name }
           }
-          "engine files with a valid signature: $(($engine.Count) - ($bad.Count)) of $($engine.Count)"
+          "files with a valid signature: $(($all.Count) - ($bad.Count)) of $($all.Count) ($($engine.Count) in the engine)"
           if ($engine.Count -lt 50) { $bad += "only $($engine.Count) engine files found" }
           if ($bad.Count) { throw "wrong or missing signature: $($bad -join ', ')" }
 

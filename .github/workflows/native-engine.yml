@@ -49,13 +49,14 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      # As release.yml checks before it publishes: every engine program and library is signed (Smart App Control).
-      - name: Check the engine's signatures
+      # As release.yml checks before it publishes: every program and library the app installs is signed (Smart App
+      # Control).
+      - name: Check the signatures
         shell: pwsh
         run: |
           $engine = @(Get-ChildItem release/win-unpacked/resources/obs-studio-node -Recurse -File -Include *.exe, *.dll, *.node)
           $bad = @()
-          foreach ($f in $engine) {
+          foreach ($f in @(Get-ChildItem release/win-unpacked -Recurse -File -Include *.exe, *.dll, *.node)) {
             $s = Get-AuthenticodeSignature $f.FullName
             "$($s.Status) $($s.SignerCertificate.Subject -replace ',.*') $($f.Name)"
             if ($s.Status -ne 'Valid') { $bad += $f.Name }
