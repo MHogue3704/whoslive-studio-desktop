@@ -4,11 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
+import { readPng } from "./fixtures/png.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const host = path.resolve(here, "../../dist/engine-host.cjs");
@@ -627,6 +628,31 @@ test("a camera that's a rectangle in the main picture and a bubble in the vertic
   const after = h.osnLog();
   assert.ok(after.some((e) => e[0] === "filter-release" && e[1] === "wl-circle-v-V-cam-mask"));
   assert.ok(!after.some((e) => e[0] === "remove-item" && e[1] === "wl-cam" && e[2] === "wl-program"));
+});
+
+test("a round layer's mask an older version left, one OBS can't read, is replaced with one it can", { skip }, async (t) => {
+  const h = startHost();
+  t.after(() => h.child.kill());
+  await h.until(() => h.events.find((e) => e.event === "hello"));
+  const appData = mkdtempSync(path.join(tmpdir(), "wl-appdata-"));
+  const old = path.join(appData, "masks", "round-1.00.png");
+  mkdirSync(path.dirname(old), { recursive: true });
+  // As older versions wrote it: a PNG signature and header with four stray bytes where the checksum goes.
+  writeFileSync(old, Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(13), Buffer.alloc(4), Buffer.from("aa6971de", "hex")]));
+  assert.throws(() => readPng(readFileSync(old)), "the old file is one OBS refuses");
+  await h.call("init", { dir: mock, appData, version: "test" });
+  await h.call("setScene", {
+    canvas: { width: 1920, height: 1080, fps: 60 },
+    sources: [{ id: "cam", kind: "camera", device: "Cam Link 4K:\\\\?\\usb#1", mask: "circle" }],
+    layers: [{ id: "L-cam", source: "cam", x: 1500, y: 700, w: 300, h: 300 }],
+  });
+  const mask = await h.until(() => h.osnLog().find((e) => e[0] === "filter-add" && e[1] === "wl-circle-m-L-cam-mask"));
+  assert.equal(mask[3].image_path, old, "the same file, rewritten");
+  const png = readPng(readFileSync(old));
+  assert.deepEqual([png.w, png.h], [1024, 1024]);
+  assert.equal(png.alpha(512, 512), 255, "inside the circle");
+  assert.equal(png.alpha(0, 0), 0, "the box's corner is cut off");
+  assert.deepEqual(readdirSync(path.dirname(old)), ["round-1.00.png"], "nothing left beside it");
 });
 
 test("a refused process priority does not stop the engine", { skip }, async (t) => {

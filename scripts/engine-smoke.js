@@ -3,7 +3,8 @@
 // window, streams with x264 (CI machines have no GPU encoder) to a stand-in relay on this machine for 8 seconds,
 // ends it the way Studio does, and checks with ffprobe that the relay got real H.264 + AAC in Matroska. Studio's
 // overlays: a see-through overlay page (overlayFeed.js, with a stand-in for Studio's compositor script) is on top, and
-// the stream's picture must show it over the scene. The vertical picture: streamed next to the main one for 90 s (past
+// the stream's picture must show it over the scene. A round layer (a camera bubble): OBS cuts its picture to a circle,
+// checked in a screenshot of the canvas. The vertical picture: streamed next to the main one for 90 s (past
 // the minute mark), both checked for picture and sound the whole way through, with no gap and no black. The output
 // window for TikTok LIVE Studio: OBS draws the vertical picture into it, it's listed for window capture, and it keeps
 // the picture while open. Record and
@@ -212,6 +213,50 @@ app.whenReady().then(async () => {
       const errs = engineErrors.slice(before);
       if (errs.length) return fail(`selection box: ${errs.join(" | ")}`);
       step("OBS's selection box: on the selected layer's frame even with no picture yet, never in the picture, no errors");
+    }
+
+    // A round layer (a camera bubble) on the real OBS: its picture cut to a circle by OBS's mask filter. When OBS
+    // couldn't read the mask image the bubble came out square, so the corner of the layer's box must show the scene
+    // behind it, and its middle and the top of the circle the picture. Checked in a screenshot of the canvas. The
+    // scene keeps the overlay page (browser pages aren't parked; the vertical checks below need it), not the display.
+    {
+      const dot = path.join(app.getPath("temp"), "whoslive-smoke-round.png");
+      execFileSync(path.join(engineDir(), "ffmpeg.exe"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xff00ff:s=256x256", "-frames:v", "1", dot]);
+      const before = engineErrors.length;
+      await client.call("setScene", {
+        canvas: { width: 1920, height: 1080, fps: 30 },
+        sources: [...sources, { id: "dot", kind: "image", file: dot, mask: "circle" }],
+        layers: [...layers.filter((l) => l.source !== "screen"), { id: "L-dot", source: "dot", x: 1300, y: 600, w: 400, h: 400, fit: "fill" }],
+      });
+      // The bubble shows once OBS has the image's size (the engine looks every half second).
+      let placed = null;
+      for (let i = 0; i < 50 && !placed; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        placed = (await client.post("describe", {})).circles?.find((c) => c.items.some((it) => it.visible));
+      }
+      if (!placed) return fail("round layer: its picture never showed");
+      await new Promise((r) => setTimeout(r, 1000));
+      const shot = (await client.post("describe", { shots: true })).shots?.main;
+      if (typeof shot !== "string" || shot.startsWith("failed")) return fail(`round layer: no screenshot of the canvas (${shot})`);
+      const rpx = execFileSync(path.join(engineDir(), "ffmpeg.exe"), ["-v", "error", "-i", shot, "-vf", "scale=192:108", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+      const rat = (x, y) => [...rpx.subarray((y * 192 + x) * 3, (y * 192 + x) * 3 + 3)];
+      // In the 192 x 108 screenshot the box is x 130..170, y 60..100: middle (150, 80), the top of the circle (150, 62),
+      // the box's top-left corner (132, 62) (outside the circle), and the scene well away from it (20, 90).
+      step(`round layer: middle ${rat(150, 80)}, top of the circle ${rat(150, 62)}, corner of its box ${rat(132, 62)}, scene ${rat(20, 90)}`);
+      if (!near(rat(150, 80), [255, 0, 255])) return fail("round layer: its picture isn't in its box");
+      if (!near(rat(150, 62), [255, 0, 255])) return fail("round layer: the circle doesn't reach the top of its box");
+      if (!near(rat(132, 62), [0x18, 0xc2, 0xb4])) return fail("round layer: the corner of its box isn't cut off (OBS drew it square)");
+      if (!near(rat(20, 90), [0x18, 0xc2, 0xb4])) return fail("round layer: the scene behind it is missing");
+      const errs = engineErrors.slice(before);
+      if (errs.length) return fail(`round layer: ${errs.join(" | ")}`);
+      await client.call("setScene", { canvas: { width: 1920, height: 1080, fps: 30 }, sources, layers });
+      try {
+        rmSync(dot, { force: true });
+        rmSync(shot, { force: true });
+      } catch {
+        /* temp */
+      }
+      step("round layer: OBS cut the picture to a circle");
     }
 
     // The vertical picture on the engine's second canvas: the main picture (with its overlay) in the middle box,

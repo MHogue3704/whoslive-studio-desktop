@@ -5,7 +5,7 @@
 // in a capture driver or encoder takes down the engine, never Studio's window: client.js restarts it.
 //
 // Messages in: { id, type, args } (see HANDLERS). Replies: { id, ok, result | error }. Events out: { event, data }.
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -2046,19 +2046,42 @@ function prepareScene(scene) {
 }
 
 /**
- * OBS's mask filter needs a file: one per box shape (a circle for a square box, a pill for a longer one), written once
- * and shared by every round layer of that shape. Large, so its edge stays sharp when it's stretched over a whole canvas
- * (circleLayer.js).
+ * OBS's mask filter needs a file: one per box shape (a circle for a square box, a pill for a longer one), shared by
+ * every round layer of that shape. Large, so its edge stays sharp when it's stretched over a whole canvas
+ * (circleLayer.js). A file already there is kept only when it's exactly this image: older versions wrote masks OBS
+ * couldn't read, and a round layer drawn through one came out square. A new one is written beside it and moved into
+ * place, so OBS never reads half a file.
  */
 function roundMaskPath(aspect = 1) {
   const known = st.masks.get(aspect);
   if (known) return known;
   const dir = st.appData ? path.join(st.appData, "masks") : path.join(os.tmpdir(), "wl-masks");
   mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `round-${aspect.toFixed(2)}.png`);
-  if (!existsSync(file)) writeFileSync(file, roundMaskPng(aspect, 1024));
+  const name = `round-${aspect.toFixed(2)}`;
+  const png = roundMaskPng(aspect, 1024);
+  let file = path.join(dir, `${name}.png`);
+  if (!sameFile(file, png)) {
+    const fresh = path.join(dir, `${name}-${process.pid}.png`);
+    writeFileSync(fresh, png);
+    try {
+      renameSync(fresh, file);
+    } catch (e) {
+      // The old one can't be replaced right now (another program has it open): this run uses its own copy.
+      log("source", "info", `circle mask: using ${path.basename(fresh)} (${e?.code ?? e?.message ?? e})`);
+      file = fresh;
+    }
+  }
   st.masks.set(aspect, file);
   return file;
+}
+
+/** The file holds exactly these bytes (false when there's no file). */
+function sameFile(file, buf) {
+  try {
+    return readFileSync(file).equals(buf);
+  } catch {
+    return false;
+  }
 }
 
 function dropFilters(id, input) {
