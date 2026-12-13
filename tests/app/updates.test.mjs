@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AppUpdates } from "../../src/updates.js";
+import { AppUpdates, FIRST_CHECK_MS } from "../../src/updates.js";
 
 function setup() {
   const updater = new EventEmitter();
@@ -171,4 +171,21 @@ test("install still runs the installer visibly after the engine is released", as
   assert.equal(released, true);
   assert.deepEqual(env.installed, [[false, true]]);
   assert.equal(app.restarting, false);
+});
+
+test("the first check runs right after launch, so a waiting update shows within seconds", async () => {
+  const { updater, env, app } = setup();
+  let checks = 0;
+  updater.checkForUpdates = async () => {
+    checks++;
+  };
+  app.start();
+  assert.equal(env.timers.length, 1);
+  assert.ok(env.timers[0].ms <= 2000, `first check ${env.timers[0].ms} ms after launch`);
+  assert.equal(env.timers[0].ms, FIRST_CHECK_MS);
+  env.timers[0].fn();
+  await Promise.resolve();
+  assert.equal(checks, 1);
+  updater.emit("update-available", { version: "9.9.9" });
+  assert.equal(app.banner().phase, "downloading");
 });
