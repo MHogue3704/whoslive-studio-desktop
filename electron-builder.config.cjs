@@ -12,8 +12,11 @@ const withEngine = fs.existsSync("vendor/obs-studio-node/obs64.exe");
 // The engine's libraries that came unsigned (scripts/unsigned-binaries.cjs): signed as ours, or Windows' Smart App
 // Control may block one and the engine doesn't start, or starts without capture or overlays. Its programs (.exe) are
 // signed as ours anyway, except the game-capture helpers below.
-const { unsignedBinaries, signEntries } = require("./scripts/unsigned-binaries.cjs");
+const { unsignedBinaries, signEntries, electronSigningEntries } = require("./scripts/unsigned-binaries.cjs");
 const engineLibraries = withEngine ? signEntries("obs-studio-node", unsignedBinaries("vendor/obs-studio-node").filter((f) => !/\.exe$/i.test(f))) : [];
+// npm's predist step downloads the pinned Electron runtime before electron-builder loads this config. The packager
+// matches the unsigned DLLs that live next to the app by their bare name.
+const electronLibraries = electronSigningEntries("node_modules/electron/dist");
 const ch = channels[key];
 const owner = "WhosLive0707";
 const repo = "whoslive-studio-desktop";
@@ -34,8 +37,8 @@ module.exports = {
     icon: "assets/icon.png",
     // OBS's game-capture helpers keep OBS's own signature. They inject into games, and antivirus trusts them by OBS's
     // signature and hashes; re-signed as ours they look like a new, unknown injector (Norton flagged it). Everything
-    // else that is an .exe is signed as ours, and so is every engine library that came unsigned.
-    signExts: [...engineLibraries, "!inject-helper32.exe", "!inject-helper64.exe", "!get-graphics-offsets32.exe", "!get-graphics-offsets64.exe"],
+    // else that is an .exe is signed as ours, and so is every library (engine or Electron) that came unsigned.
+    signExts: [...engineLibraries, ...electronLibraries, "!inject-helper32.exe", "!inject-helper64.exe", "!get-graphics-offsets32.exe", "!get-graphics-offsets64.exe"],
     // Signed with Azure Artifact Signing; electron-builder reads AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET from the environment.
     azureSignOptions: {
       publisherName: "WhosLive Inc.",

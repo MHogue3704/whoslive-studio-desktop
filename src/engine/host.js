@@ -10,7 +10,7 @@ import { open as openFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { encoderInfo, encoderSettings, pickEncoder } from "./encoders.js";
-import { itemTransform, levelToFactor, sameTransform, smoothFactor } from "./layout.js";
+import { ALIGN, BOUNDS, itemTransform, levelToFactor, sameTransform, smoothFactor } from "./layout.js";
 import { roundAspect, roundMaskPng } from "./maskImage.js";
 import { materializeSource, winMediaDir } from "./mediaFiles.js";
 import { diffScene, emptyDiff, planScene } from "./scene.js";
@@ -79,6 +79,8 @@ const st = {
   channels: new Map(), // studio id -> output channel (1-63) of a sound-only source (mic, desktop audio, app audio)
   levels: new Map(), // studio id -> dB (magnitude)
   sizes: new Map(), // studio id -> { width, height }
+  // The selected layer's box in the main preview (syncSelectionBox): { input, item, on, last }, made on the first selection.
+  selBox: null,
   factors: new Map(), // layer id -> current Scale to sound factor
   displays: new Map(), // "main" | "vertical" | "output" -> preview display name
   // Where Studio wants each picture's preview ({ hwnd, rect, show }): the vertical one is made once its canvas exists.
@@ -327,6 +329,7 @@ async function shutdown() {
     for (const [id, i] of st.inputs) if (!st.progs.has(id)) i.release();
     osn.Global.setOutputSource(0, null);
     st.transition?.release();
+    dropSelectionBox();
     st.scene?.release();
     st.ctx?.destroy();
     osn.NodeObs.RemoveSourceCallback();
@@ -601,6 +604,7 @@ function setScene(scene) {
   let changed = syncInputs(wanted(st.plan, st.vplan), wanted(next, st.vplan));
   st.plan = next;
   if (syncLayers(mainCol(), next.layers)) changed = true;
+  syncSelectionBox();
   if (st.vplan) {
     if (syncLayers(vCol(), st.vplan.layers)) changed = true;
     if (syncPrograms()) changed = true;
@@ -937,7 +941,6 @@ function applyTransform(it, force = false) {
       : it.layer;
   const factor = layer.sound ? (st.factors.get(it.layer.id) ?? 1) : 1;
   const t = itemTransform(layer, size, factor);
-  setSelected(it);
   if (!force && sameTransform(it.last, t)) return;
   const item = it.item;
   item.deferUpdateBegin();
@@ -957,15 +960,91 @@ function applyTransform(it, force = false) {
   it.last = t;
 }
 
-/** Studio's selected layer: OBS draws its own selection box and handles around it in the preview (never in the stream). */
-function setSelected(it) {
-  const want = it.layer.selected === true;
-  if (it.selectedNow === want) return;
+/**
+ * Studio's selected layer: OBS draws its own selection box and handles around it in the main preview, as in OBS, and
+ * never in the stream. The box goes around a stand-in item on the layer's frame, not around the layer's own item:
+ * OBS draws no box at all around an item whose source has no picture (a game capture that hasn't caught a game yet
+ * is 0 x 0), nor the right shape around a round layer's nested scene. The stand-in is a see-through color that is
+ * never shown, so nothing of it reaches the picture, a stream or a recording; it only gives OBS's preview a box to
+ * draw the moment a layer is selected, for every kind of source.
+ */
+function syncSelectionBox() {
+  const osn = st.osn;
+  if (!osn || !st.scene) return;
+  const layer = st.plan?.layers.find((l) => l.selected && l.visible) ?? null;
+  let box = st.selBox;
+  if (!layer) {
+    if (box?.on) {
+      try {
+        box.item.selected = false;
+      } catch {
+        /* gone with OBS */
+      }
+      box.on = false;
+    }
+    return;
+  }
+  if (!box) {
+    try {
+      // Width and height only so OBS has a size to draw a box for; the layer's frame is the item's bounding box.
+      const input = osn.InputFactory.create("color_source_v3", obsName("selection-box"), { color: 0, width: 16, height: 16 });
+      const item = st.scene.add(input);
+      item.visible = false;
+      try {
+        item.video = st.ctx;
+      } catch {
+        /* a single-canvas build of obs-studio-node renders every item on its one canvas */
+      }
+      box = st.selBox = { input, item, on: false, last: "" };
+    } catch (e) {
+      log("preview", "error", `selection box: ${e?.message ?? e}`);
+      return;
+    }
+  }
+  const frame = { x: layer.x, y: layer.y, w: Math.max(1, layer.w), h: Math.max(1, layer.h) };
+  const key = JSON.stringify(frame);
   try {
-    it.item.selected = want;
-    it.selectedNow = want;
+    if (key !== box.last) {
+      const item = box.item;
+      item.deferUpdateBegin();
+      try {
+        item.alignment = ALIGN.left | ALIGN.top;
+        item.boundsType = BOUNDS.stretch;
+        item.bounds = { x: frame.w, y: frame.h };
+        item.boundsAlignment = ALIGN.center;
+        item.cropToBounds = false;
+        item.scale = { x: 1, y: 1 };
+        item.position = { x: frame.x, y: frame.y };
+        item.crop = { left: 0, top: 0, right: 0, bottom: 0 };
+        item.visible = false;
+      } finally {
+        item.deferUpdateEnd();
+      }
+      box.last = key;
+    }
+    if (!box.on) {
+      box.item.selected = true;
+      box.on = true;
+    }
+  } catch (e) {
+    log("preview", "error", `selection box: ${e?.message ?? e}`);
+  }
+}
+
+/** The stand-in for the selection box goes with the main scene. */
+function dropSelectionBox() {
+  const box = st.selBox;
+  st.selBox = null;
+  if (!box) return;
+  try {
+    box.item.remove();
   } catch {
-    /* removed meanwhile */
+    /* gone with OBS */
+  }
+  try {
+    box.input.release();
+  } catch {
+    /* gone with OBS */
   }
 }
 
@@ -998,7 +1077,6 @@ function placeProgram(it, force) {
 function placeCircle(it, force) {
   const factor = it.layer.sound ? (st.factors.get(it.layer.id) ?? 1) : 1;
   const t = circleItem(it.layer, it.layer.circle, factor);
-  setSelected(it);
   if (!force && JSON.stringify(it.last) === JSON.stringify(t)) return;
   const item = it.item;
   item.deferUpdateBegin();
@@ -1923,6 +2001,7 @@ async function describe({ shots = false } = {}) {
     vertical: [...st.vitems.values()].map(one),
     programs: [...st.progs].map(([id, p]) => ({ id, size: [p.scene.source?.width, p.scene.source?.height], items: [...p.items.values()].map(one) })),
     circles: [...st.circles].map(([key, c]) => ({ key, id: c.id, items: [...c.items.values()].map(one) })),
+    selection: st.selBox ? { on: st.selBox.on, frame: st.selBox.last ? JSON.parse(st.selBox.last) : null } : null,
     nest: st.vnest ? one({ item: st.vnest, layer: { id: "vnest", source: "wl-vertical" }, input: st.vscene?.source }) : null,
     canvases: [st.ctx?.canvasId ?? null, st.vctx?.canvasId ?? null],
     displays: Object.fromEntries(st.displays),

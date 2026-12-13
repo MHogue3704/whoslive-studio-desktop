@@ -167,6 +167,53 @@ app.whenReady().then(async () => {
       step("20 scene switches on the real engine: sources parked and reused, no errors");
     }
 
+    // OBS's selection box in the main preview, as soon as Studio selects a layer, and never in the picture: here a game
+    // capture with nothing to capture (no game runs on this machine, so it's 0 x 0, as before a streamer's game is
+    // caught), over the scene's teal top-right quarter.
+    {
+      const before = engineErrors.length;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const base = { canvas: { width: 1920, height: 1080, fps: 30 } };
+      const game = { id: "L-game", source: "game", x: 960, y: 0, w: 960, h: 540 };
+      const withGame = (selected) => ({ ...base, sources: [...sources, { id: "game", kind: "game" }], layers: [...layers, selected ? { ...game, selected: true } : game] });
+      // The canvas itself (what streams and recordings get), at the middle of the selected box.
+      const canvasAt = async () => {
+        const shot = (await client.post("describe", { shots: true })).shots?.main;
+        if (typeof shot !== "string" || shot.startsWith("failed")) return null;
+        const cpx = execFileSync(path.join(engineDir(), "ffmpeg.exe"), ["-v", "error", "-i", shot, "-vf", "scale=192:108", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+        rmSync(shot, { force: true });
+        return [...cpx.subarray((27 * 192 + 144) * 3, (27 * 192 + 144) * 3 + 3)];
+      };
+      // What the preview window shows: pixels of OBS's selection green (26, 230, 168), informational (a CI machine's
+      // window capture can differ from a streamer's PC).
+      const outlinePixels = async () => {
+        const src = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: win.getBounds() })).find((x) => x.id === win.getMediaSourceId());
+        if (!src) return null;
+        const bgra = src.thumbnail.toBitmap();
+        let n = 0;
+        for (let i = 0; i < bgra.length; i += 4) if (Math.abs(bgra[i + 2] - 26) < 12 && Math.abs(bgra[i + 1] - 230) < 12 && Math.abs(bgra[i] - 168) < 12) n++;
+        return n;
+      };
+      await client.call("setScene", withGame(false));
+      await sleep(1500);
+      const plain = await canvasAt();
+      const off = await outlinePixels();
+      await client.call("setScene", withGame(true));
+      await sleep(1500);
+      const sel = (await client.post("describe", {})).selection;
+      const picked = await canvasAt();
+      const on = await outlinePixels();
+      step(`selection box ${JSON.stringify(sel)}; canvas under it ${plain} before, ${picked} selected; preview pixels in OBS's selection green: ${off} before, ${on} selected`);
+      if (!sel?.on || sel.frame?.x !== 960 || sel.frame?.w !== 960 || sel.frame?.h !== 540) return fail(`the selection box isn't on the selected game capture: ${JSON.stringify(sel)}`);
+      if (picked && plain && !near(picked, plain)) return fail(`the selection box shows in the picture: ${plain} before, ${picked} selected`);
+      await client.call("setScene", withGame(false));
+      if ((await client.post("describe", {})).selection?.on) return fail("the selection box stayed after the layer was let go");
+      await client.call("setScene", { ...base, sources, layers });
+      const errs = engineErrors.slice(before);
+      if (errs.length) return fail(`selection box: ${errs.join(" | ")}`);
+      step("OBS's selection box: on the selected layer's frame even with no picture yet, never in the picture, no errors");
+    }
+
     // The vertical picture on the engine's second canvas: the main picture (with its overlay) in the middle box,
     // the main picture blurred and dimmed behind it, streamed to its own relay link.
     await client.call("setVerticalScene", {

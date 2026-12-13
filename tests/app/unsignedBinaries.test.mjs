@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const { hasSignature, unsignedBinaries, signEntries } = require("../../scripts/unsigned-binaries.cjs");
+const { hasSignature, unsignedBinaries, signEntries, electronSigningEntries } = require("../../scripts/unsigned-binaries.cjs");
 
 /** A minimal Windows program or library header: 64-bit (or 32-bit), with or without a certificate table. */
 function pe({ signed = false, bits = 64 } = {}) {
@@ -66,6 +66,9 @@ test("the build signs every unsigned engine library and keeps OBS's and Microsof
   const work = mkdtempSync(path.join(tmpdir(), "wl-build-"));
   const vendor = path.join(work, "vendor", "obs-studio-node");
   mkdirSync(path.dirname(vendor), { recursive: true });
+  const electron = path.join(work, "node_modules", "electron", "dist");
+  mkdirSync(electron, { recursive: true });
+  writeFileSync(path.join(electron, "electron.exe"), pe());
   // The config reads vendor/obs-studio-node from where electron-builder runs.
   for (const [rel, b] of [
     ["obs64.exe", pe()],
@@ -95,4 +98,44 @@ test("the build signs every unsigned engine library and keeps OBS's and Microsof
   const at = (rel) => `D:\\a\\studio\\release\\win-unpacked\\resources\\obs-studio-node\\${rel.split("/").join("\\")}`;
   for (const rel of ["obs.dll", "obs_studio_client.node", "obs-plugins/64bit/win-capture.dll", "obs64.exe"]) assert.equal(signs(at(rel)), true, rel);
   for (const rel of ["obs-plugins/64bit/d3dcompiler_47.dll", "data/obs-plugins/win-capture/graphics-hook32.dll", "data/obs-plugins/win-capture/inject-helper64.exe"]) assert.equal(signs(at(rel)), false, rel);
+});
+
+test("Windows packaging rejects a cold Electron install instead of silently signing no DLLs", () => {
+  const dist = path.join(mkdtempSync(path.join(tmpdir(), "wl-electron-cold-")), "dist");
+  assert.throws(() => electronSigningEntries(dist, "win32"), /npm run dist/);
+  mkdirSync(dist);
+  writeFileSync(path.join(dist, "ffmpeg.dll"), pe());
+  assert.throws(() => electronSigningEntries(dist, "win32"), /npm run dist/, "partial install is not ready");
+  writeFileSync(path.join(dist, "electron.exe"), pe());
+  assert.deepEqual(electronSigningEntries(dist, "win32"), ["ffmpeg.dll"]);
+});
+
+test("Electron's own libraries that came unsigned are signed too, by their bare name next to the app", () => {
+  const work = mkdtempSync(path.join(tmpdir(), "wl-build-"));
+  const dist = path.join(work, "node_modules", "electron", "dist");
+  mkdirSync(path.join(dist, "locales"), { recursive: true });
+  writeFileSync(path.join(dist, "ffmpeg.dll"), pe());
+  writeFileSync(path.join(dist, "vk_swiftshader.dll"), pe());
+  writeFileSync(path.join(dist, "d3dcompiler_47.dll"), pe({ signed: true }));
+  writeFileSync(path.join(dist, "electron.exe"), pe());
+  writeFileSync(path.join(dist, "locales", "x.dll"), pe());
+  const cwd = process.cwd();
+  process.chdir(work);
+  let cfg;
+  try {
+    const file = require.resolve("../../electron-builder.config.cjs");
+    delete require.cache[file];
+    cfg = require(file);
+  } finally {
+    process.chdir(cwd);
+  }
+  const ext = cfg.win.signExts;
+  assert.ok(ext.includes("ffmpeg.dll") && ext.includes("vk_swiftshader.dll"));
+  assert.ok(!ext.includes("d3dcompiler_47.dll"), "Microsoft's signature stays");
+  assert.ok(!ext.some((e) => e.endsWith("x.dll") || e === "electron.exe"));
+  // electron-builder checks the files next to the app by their bare name, then by their full path.
+  const signs = (file) => (ext.some((e) => file.endsWith(e)) ? true : ext.some((e) => e.startsWith("!") && file.endsWith(e.slice(1))) ? false : file.endsWith(".exe"));
+  assert.equal(signs("ffmpeg.dll"), true);
+  assert.equal(signs("D:\\a\\studio\\release\\win-unpacked\\ffmpeg.dll"), true);
+  assert.equal(signs("d3dcompiler_47.dll"), false);
 });

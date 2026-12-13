@@ -2,7 +2,7 @@ name: native-engine
 
 # The native engine (OBS's libobs via obs-studio-node) on feature branches only: unit and flow tests, a smoke test of
 # the real engine on Windows (x264, local stand-in relay), and a test installer as a build artifact. Never publishes a
-# release: main and develop keep release.yml, which doesn't package the engine.
+# release: main and develop keep release.yml for published installers.
 on:
   push:
     branches: ["feature/native-engine", "feature/native-engine-*"]
@@ -27,13 +27,40 @@ jobs:
       - run: npm ci
       - name: Fetch OBS's engine (pinned, checksum checked)
         run: node scripts/fetch-osn.mjs
-      - name: Build (with the smoke test)
-        run: WL_SMOKE=1 node build.mjs
+      - name: Build for unit tests
+        run: npm run build
       - name: Unit tests
         run: npm test
+      # Pack before launching Electron, like the release job. A smoke launch must not warm the signing input.
+      - name: Test installer (dev app, installs next to WhosLive Studio; not published)
+        id: test_installer
+        run: |
+          npm run dist
+          echo "artifact=$(node -p 'require("./channels.json").dev.artifact')" >> "$GITHUB_OUTPUT"
+        # Signed like release.yml (Azure Artifact Signing): without the credentials the signer waits forever.
+        env:
+          WL_CHANNEL: dev
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      # As release.yml checks before it publishes: every program and library the app installs is signed (Smart App
+      # Control).
+      - name: Check the signatures
+        shell: pwsh
+        run: |
+          $engine = @(Get-ChildItem release/win-unpacked/resources/obs-studio-node -Recurse -File -Include *.exe, *.dll, *.node)
+          $bad = @()
+          foreach ($f in @(Get-ChildItem release/win-unpacked -Recurse -File -Include *.exe, *.dll, *.node)) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            "$($s.Status) $($s.SignerCertificate.Subject -replace ',.*') $($f.Name)"
+            if ($s.Status -ne 'Valid') { $bad += $f.Name }
+          }
+          if ($engine.Count -lt 50) { $bad += "only $($engine.Count) engine files found" }
+          if ($bad.Count) { throw "wrong or missing signature: $($bad -join ', ')" }
+      - name: Build (with the smoke test)
+        run: WL_SMOKE=1 node build.mjs
       - name: Experiment (vertical canvas, not a test)
         continue-on-error: true
-        # The first Electron run downloads Electron.
         timeout-minutes: 10
         env:
           WL_ENGINE_DIR: vendor/obs-studio-node
@@ -42,28 +69,9 @@ jobs:
         env:
           WL_ENGINE_DIR: vendor/obs-studio-node
         run: npx electron dist/engine-smoke.cjs
-      - name: Test installer (dev app, installs next to WhosLive Studio; not published)
-        run: npm run dist
-        # Signed like release.yml (Azure Artifact Signing): without the credentials the signer waits forever.
-        env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      # As release.yml checks before it publishes: every engine program and library is signed (Smart App Control).
-      - name: Check the engine's signatures
-        shell: pwsh
-        run: |
-          $engine = @(Get-ChildItem release/win-unpacked/resources/obs-studio-node -Recurse -File -Include *.exe, *.dll, *.node)
-          $bad = @()
-          foreach ($f in $engine) {
-            $s = Get-AuthenticodeSignature $f.FullName
-            "$($s.Status) $($s.SignerCertificate.Subject -replace ',.*') $($f.Name)"
-            if ($s.Status -ne 'Valid') { $bad += $f.Name }
-          }
-          if ($engine.Count -lt 50) { $bad += "only $($engine.Count) engine files found" }
-          if ($bad.Count) { throw "wrong or missing signature: $($bad -join ', ')" }
       - uses: actions/upload-artifact@v4
         with:
           name: WhosLive-Studio-Dev-Setup-native-engine
-          path: release/WhosLive-Studio-Dev-Setup.exe
+          path: release/${{ steps.test_installer.outputs.artifact }}
+          if-no-files-found: error
           retention-days: 14
