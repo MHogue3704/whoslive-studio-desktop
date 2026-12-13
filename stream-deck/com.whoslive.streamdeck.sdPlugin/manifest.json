@@ -1,0 +1,58 @@
+{
+  "Name": "WhosLive Studio",
+  "Version": "1.0.0.0",
+  "Author": "Speeeedy1Gaming",
+  "Actions": [
+    {
+      "Name": "Open recordings folder",
+      "UUID": "com.whoslive.streamdeck.open-recordings",
+      "Icon": "imgs/actions/open-folder/icon",
+      "Tooltip": "Open the WhosLive Studio recordings folder.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/open-folder/key",
+          "TitleAlignment": "middle"
+        }
+      ]
+    },
+    {
+      "Name": "Switch scene",
+      "UUID": "com.whoslive.streamdeck.switch-scene",
+      "Icon": "imgs/actions/open-folder/icon",
+      "Tooltip": "Switch the active WhosLive Studio scene.",
+      "PropertyInspectorPath": "ui/switch-scene.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/actions/open-folder/key",
+          "TitleAlignment": "middle"
+        }
+      ]
+    }
+  ],
+  "Category": "WhosLive Studio",
+  "CategoryIcon": "imgs/plugin/category-icon",
+  "CodePath": "bin/plugin.js",
+  "Description": "Open the WhosLive Studio recordings folder from Stream Deck.",
+  "Icon": "imgs/plugin/marketplace",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24",
+    "Debug": "enabled"
+  },
+  "UUID": "com.whoslive.streamdeck"
+}

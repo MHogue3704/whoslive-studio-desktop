@@ -25,6 +25,7 @@ import { chromeIdentity, cleanStudioUrl, MENU_ACTIONS, openTarget, originOf, STU
 import { UpdateBanner } from "./updateBanner.js";
 import { AppUpdates } from "./updates.js";
 import { createAppLog } from "./appLog.js";
+import { StreamDeckBridge, STREAM_DECK_BETA_PORT, STREAM_DECK_PORT } from "./streamDeckBridge.js";
 
 const DIST = __dirname;
 const ICON = path.join(DIST, "icon.png");
@@ -110,6 +111,9 @@ const output = new OutputWindow({
 });
 /** The Studio page the overlay pages answer (its side of their video connections). */
 let overlayStudio = null;
+let streamDeckScenes = [];
+let streamDeckActiveScene = "";
+let streamDeckBridge = null;
 const useOverlayFeed = () => overlayFeed ??= new OverlayFeed({
   log: (stage, level, msg) => { if (level === "error") console.error(`[engine] ${stage}: ${msg}`); },
   onPage: (m) => {
@@ -245,10 +249,42 @@ function sender(e) {
   if (!isTrusted(e.senderFrame?.url)) throw new Error("Not a Studio page");
   return e.sender;
 }
+function cleanStreamDeckScenes(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const id = typeof item?.id === "string" ? item.id.trim().slice(0, 200) : "";
+    const name = typeof item?.name === "string" ? item.name.trim().slice(0, 200) : id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: name || id });
+  }
+  return out;
+}
+function switchStreamDeckScene(id) {
+  if (!win || win.isDestroyed() || !streamDeckScenes.some((s) => s.id === id)) {
+    return { ok: false, error: "Scene not available" };
+  }
+  win.webContents.send("desktop:scene-switch", id);
+  return { ok: true, id };
+}
 function setUpBridge() {
   ipcMain.on("desktop:hello", (e) => {
     const ok = isTrusted(e.senderFrame?.url);
     e.returnValue = { trusted: ok, version: app.getVersion(), platform: process.platform, engine: engineAvailable(), signIn: ok && schemeReady ? SCHEME : null };
+  });
+  ipcMain.handle("desktop:scenes-register", (e, data) => {
+    sender(e);
+    streamDeckScenes = cleanStreamDeckScenes(data?.scenes);
+    const active = typeof data?.active === "string" ? data.active.trim().slice(0, 200) : "";
+    streamDeckActiveScene = streamDeckScenes.some((scene) => scene.id === active) ? active : "";
+    return { scenes: streamDeckScenes, active: streamDeckActiveScene };
+  });
+  ipcMain.handle("desktop:scenes-switch", (e, id) => {
+    sender(e);
+    if (typeof id !== "string") return { ok: false, error: "A scene id is required" };
+    return switchStreamDeckScene(id.trim().slice(0, 200));
   });
   ipcMain.handle("bs:open", (e, o) => {
     const owner = sender(e);
@@ -775,6 +811,13 @@ app.whenReady().then(() => {
   setUpSession();
   registerScheme();
   setUpBridge();
+  streamDeckBridge = new StreamDeckBridge({
+    dataDir: app.getPath("userData"),
+    port: CHANNEL.appId === "io.whoslive.studio.dev" ? STREAM_DECK_BETA_PORT : STREAM_DECK_PORT,
+    getScenes: () => ({ scenes: streamDeckScenes, active: streamDeckActiveScene }),
+    switchScene: switchStreamDeckScene
+  });
+  streamDeckBridge.start();
   if (app.isPackaged || process.env.WL_UPDATES_TEST) {
     if (!app.isPackaged) autoUpdater.forceDevUpdateConfig = true;
     updates = new AppUpdates({
@@ -842,6 +885,7 @@ app.on("before-quit", (e) => {
 });
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  streamDeckBridge?.stop();
   void engine?.stop();
   overlayFeed?.stop();
 });

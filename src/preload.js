@@ -15,6 +15,10 @@ if (hello?.trusted) {
   });
   const engineCall = (type, args) => ipcRenderer.invoke("engine:call", type, args);
   ipcRenderer.on("desktop:menu", (_e, action) => menuFn?.(action));
+  const sceneSwitchFns = new Set();
+  ipcRenderer.on("desktop:scene-switch", (_e, id) => {
+    if (typeof id === "string") for (const fn of sceneSwitchFns) fn(id);
+  });
   const signInFns = new Set();
   ipcRenderer.on("desktop:signin-return", (_e, r) => {
     for (const f of signInFns) f({ handoffId: r?.handoffId, grant: r?.grant });
@@ -49,6 +53,15 @@ if (hello?.trusted) {
       ipcRenderer.send("desktop:menu-items", Array.isArray(actions) ? actions.filter((a) => typeof a === "string") : []);
     },
     openExternal: (url) => ipcRenderer.send("desktop:open-external", url),
+    scenes: {
+      register: (data) => ipcRenderer.invoke("desktop:scenes-register", data ?? {}),
+      switch: (id) => ipcRenderer.invoke("desktop:scenes-switch", id),
+      onSwitch: (fn) => {
+        if (typeof fn !== "function") return () => void 0;
+        sceneSwitchFns.add(fn);
+        return () => void sceneSwitchFns.delete(fn);
+      }
+    },
     /** Memory (MB) of the app's processes and, on Windows, OBS's and its browser pages: Studio's resource samples. */
     memory: () => ipcRenderer.invoke("desktop:memory"),
     /** Google sign-in's hand-back: the browser returns the approval through this app's URL scheme, and onReturn gets
