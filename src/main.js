@@ -14,6 +14,7 @@ import { OutputWindow } from "./outputWindow.js";
 import { insideFolder } from "./engine/recording.js";
 import { memoryReportOf, parseObsProcessCsv, scopedObsMemory } from "./obsMemory.js";
 import { studioFrameRate } from "./studioPace.js";
+import { STUDIO_SELECTION_CSS } from "./selectionChrome.js";
 import { problemQuery, retryDelay, studioAnswered } from "./studioRetry.js";
 import { AUTOPLAY_FREE, DATA_DIR, UA_FALLBACK } from "./names.js";
 import { ObsReader } from "./obs.js";
@@ -553,6 +554,10 @@ function createWindow() {
   applyStudioPace();
   const wc = win.webContents;
   watch(wc);
+  // OBS's preview draws the selection box itself; the page's own box would be a second border around it.
+  wc.on("dom-ready", () => {
+    if (isTrusted(wc.getURL())) void wc.insertCSS(STUDIO_SELECTION_CSS).catch(() => void 0);
+  });
   wc.on("did-fail-load", (_e, code, _desc, url, isMain) => {
     if (isMain && code !== -3 && isTrusted(url)) showProblem(0, studioUrl());
   });
