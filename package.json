@@ -10,6 +10,7 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
+    "predist": "install-electron",
     "dist": "node build.mjs && electron-builder --config electron-builder.config.cjs --win --publish never",
     "test": "node --test tests/engine/*.test.mjs tests/app/*.test.mjs"
   },
