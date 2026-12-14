@@ -1,6 +1,6 @@
 {
-  "Name": "WhosLive Studio",
-  "Version": "1.0.0.0",
+  "Name": "WhosLive Studio Stream Deck plugin",
+  "Version": "1.0.1.0",
   "Author": "Speeeedy1Gaming",
   "Actions": [
     {
@@ -21,7 +21,7 @@
     {
       "Name": "Switch scene",
       "UUID": "com.whoslive.streamdeck.switch-scene",
-      "Icon": "imgs/actions/open-folder/icon",
+      "Icon": "imgs/actions/switch-scene/icon",
       "Tooltip": "Switch the active WhosLive Studio scene.",
       "PropertyInspectorPath": "ui/switch-scene.html",
       "Controllers": [
@@ -29,13 +29,13 @@
       ],
       "States": [
         {
-          "Image": "imgs/actions/open-folder/key",
+          "Image": "imgs/actions/switch-scene/key",
           "TitleAlignment": "middle"
         }
       ]
     }
   ],
-  "Category": "WhosLive Studio",
+  "Category": "WhosLive Studio Stream Deck plugin",
   "CategoryIcon": "imgs/plugin/category-icon",
   "CodePath": "bin/plugin.js",
   "Description": "Open the WhosLive Studio recordings folder from Stream Deck.",
